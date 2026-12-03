@@ -4,7 +4,7 @@
 
 2026 年 12 月 2 日，使用 Swift 项目 [BiliArknights-IPA-Patcher v1.1.0](https://github.com/MiohalationM/BiliArknights-IPA-Patcher/tree/v1.1.0) 的本地修改与 build 76 的 SDK 载体，生成了 2.8.01 / build 84 修复版未签名 IPA。用户安装测试后反馈“没问题”，没有逐项说明具体验证范围。自动匹配、包结构和完整性检查通过。
 
-本次修改发生在另一个 Swift 项目的 `IPAPatcherCore` 中。本仓库原作者的 Python 打包器按版本配置选择打包引擎，原始发布版支持到 2.7.91 / build 76。仅更新 Python 工具中的版本号不能得到本次结果。
+本次修改基于上游 Swift 项目 v1.1.0，已保存在本仓库的补丁文件中。原作者的 Python 打包器按版本配置选择打包引擎，原始发布版支持到 2.7.91 / build 76。
 
 ## 现象与原因
 
@@ -29,11 +29,11 @@ Swift 工具的自动解析器原先将 IL2CPP 类型定义表固定按每条 88
 
 修复版先检查 SDK 单例及外部工具依赖，调用原 getter，再校验返回对象类型及成员状态。自动解析器新增字段身份和偏移校验，周期性状态探针仍只读。修正后桥接核心测试和 10 项 Swift 定向测试通过。
 
-本仓库的 [build84-swift.patch](build84-swift.patch) 包含上述解析器、桥接源码、适配校验及测试修改，基于 Swift 项目的 v1.1.0。
+本仓库的 [build84-swift.patch](build84-swift.patch) 记录相对于 Swift 项目 v1.1.0 的源码改动，可供审阅与移植。应用补丁后即可将这些修改加入上游工具源码。
 
 ## 重建与打包
 
-以下命令以 [Swift 项目 v1.1.0 源码](https://github.com/MiohalationM/BiliArknights-IPA-Patcher/tree/v1.1.0)为工作目录。构建需要 macOS、Xcode、Swift 及原作者 v7.5.1 发布包中的 build 76 kit。先应用本仓库提供的完整补丁，然后运行桥接测试并重建 kit。桥接源码变更会改变 kit 摘要，构建后检查并同步 `PatchKitModels.swift` 中的锁定清单 SHA-256，再编译工具并校验 kit。
+以下命令以已检出上游 Swift 项目 v1.1.0 的目录为工作目录，先将本仓库的补丁应用到该源码。构建需要 macOS、Xcode、Swift 及[原作者 v7.5.1 发布包](https://github.com/lazhire/Arknights-Bilibili-for-IOS/releases/tag/bat)中的未修改 build 76 kit，需自行准备其中的 `manifest.json` 与 `payload.zip`。运行桥接测试并重建 kit 后，检查生成的清单 SHA-256 与 `PatchKitModels.swift` 中的锁定值是否一致。若不一致，核对输入和构建环境并同步锁定值，再编译工具并校验 kit。
 
 ```sh
 git apply --unidiff-zero /path/to/Arknights-Bilibili-for-IOS/build84-swift.patch
@@ -67,20 +67,6 @@ d97c58ee62887c9a1eb5b87e2b7cd4acc6bba0e1ebfbc84a8376833d0ef86545
 ```
 
 包内应用版本和运行时配置均为 2.8.01 / build 84。用户安装测试后反馈“没问题”，没有列明其他功能的测试结果。
-
-## 从 Release 分卷还原
-
-下载 Release 中的 `Arknights-2.8.01-b84-bili-loginfix-unsigned.ipa.zip.part01` 和 `.part02` 到同一个目录，按顺序合并，核对 SHA-256 后解压：
-
-```sh
-cat Arknights-2.8.01-b84-bili-loginfix-unsigned.ipa.zip.part01 \
-    Arknights-2.8.01-b84-bili-loginfix-unsigned.ipa.zip.part02 \
-    > Arknights-2.8.01-b84-bili-loginfix-unsigned.ipa.zip
-shasum -a 256 Arknights-2.8.01-b84-bili-loginfix-unsigned.ipa.zip
-unzip Arknights-2.8.01-b84-bili-loginfix-unsigned.ipa.zip
-```
-
-核对结果应与上面的 ZIP SHA-256 一致。解压后得到未签名 IPA，需要使用签名工具安装。
 
 ## 后续版本维护
 
