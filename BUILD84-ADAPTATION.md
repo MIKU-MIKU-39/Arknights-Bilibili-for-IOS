@@ -4,7 +4,7 @@
 
 2026 年 12 月 2 日，使用 Swift 项目 [BiliArknights-IPA-Patcher v1.1.0](https://github.com/MiohalationM/BiliArknights-IPA-Patcher/tree/v1.1.0) 的本地修改与 build 76 的 SDK 载体，生成了 2.8.01 / build 84 修复版未签名 IPA。用户安装测试后反馈“没问题”，没有逐项说明具体验证范围。自动匹配、包结构和完整性检查通过。
 
-本次修改基于上游 Swift 项目 v1.1.0，已保存在本仓库的补丁文件中。原作者的 Python 打包器按版本配置选择打包引擎，原始发布版支持到 2.7.91 / build 76。
+本次修改基于上游 Swift 项目 v1.1.0。原作者的 Python 打包器 v7.5.1 按版本配置选择打包引擎，支持到 2.7.91 / build 76。作者此后发布的 v7.6 已提供针对 2.8.01 的另一套自动适配实现。[原作者 v7.6 发布](https://github.com/lazhire/Arknights-Bilibili-for-IOS/releases/tag/v2.8.01)
 
 ## 现象与原因
 
@@ -31,6 +31,12 @@ Swift 工具的自动解析器原先将 IL2CPP 类型定义表固定按每条 88
 
 本仓库的 [build84-swift.patch](build84-swift.patch) 记录相对于 Swift 项目 v1.1.0 的源码改动，可供审阅与移植。应用补丁后即可将这些修改加入上游工具源码。
 
+### 12 月 3 日的运行时字段适配
+
+`sdkMetaFieldOffset` 保存自动解析器确认的 SDK 成员偏移，桥接层从运行时配置读取它。旧配置没有这一字段时，默认使用旧版的 `0xc0`；显式提供时验证数值范围和对齐。自动适配还校验 `SDKExternalTools.s_instance` 的静态字段偏移为 `0x10`，以及 `Networker.m_overrideNetworkConfigs` 的实例字段偏移为 `0x48`。这些仍被桥接层按固定位置读取，校验失败时自动适配不能确认兼容。
+
+本次修改后的 Swift 定向测试共 10 项通过。此次用于真实数据对照的 build 84 样本已是修补包，没有使用原始 IPA 重新打包，也没有对 12 月 3 日的新工具修改做真机验证。此前用户反馈“没问题”对应 12 月 2 日的修复包。后续游戏版本可能改变字段、SDK 或运行时布局，仍需逐版本验证。
+
 ## 重建与打包
 
 以下命令以已检出上游 Swift 项目 v1.1.0 的目录为工作目录，先将本仓库的补丁应用到该源码。构建需要 macOS、Xcode、Swift 及[原作者 v7.5.1 发布包](https://github.com/lazhire/Arknights-Bilibili-for-IOS/releases/tag/bat)中的未修改 build 76 kit，需自行准备其中的 `manifest.json` 与 `payload.zip`。运行桥接测试并重建 kit 后，检查生成的清单 SHA-256 与 `PatchKitModels.swift` 中的锁定值是否一致。若不一致，核对输入和构建环境并同步锁定值，再编译工具并校验 kit。
@@ -39,8 +45,9 @@ Swift 工具的自动解析器原先将 IL2CPP 类型定义表固定按每条 88
 git apply --unidiff-zero /path/to/Arknights-Bilibili-for-IOS/build84-swift.patch
 ./Bridge/tests/run_tests.sh
 python3 Bridge/build_kit.py --upstream-kit /path/to/v7.5.1/profiles/2.7.91-76/kit
+shasum -a 256 Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
 
-# 确认 PatchKitModels.swift 的 lockedManifestSHA256 与生成清单一致
+# 将 PatchKitModels.swift 的 lockedManifestSHA256 与本次实际生成的摘要核对
 swift test --package-path Packages/IPAPatcherCore --filter IL2CPPAndOptionsTests
 swift build --package-path Packages/IPAPatcherCore --product ipa-patcher-cli
 

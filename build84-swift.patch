@@ -17,33 +17,68 @@ index 375426a..ecd618a 100644
 +                                             ABManagedChannelDiagnostic(),
 +                                             ABRuntimeRouteStatus()]];
 diff --git a/Bridge/Sources/ABBridge.h b/Bridge/Sources/ABBridge.h
-index 0608324..5e672ba 100644
+index 0608324..35044e5 100644
 --- a/Bridge/Sources/ABBridge.h
 +++ b/Bridge/Sources/ABBridge.h
-@@ -60,0 +61 @@ NSString *ABRuntimeRouteStatus(void);
+@@ -17,0 +18 @@ typedef struct {
++    uint64_t sdkMetaFieldOffset;
+@@ -60,0 +62 @@ NSString *ABRuntimeRouteStatus(void);
 +NSString *ABManagedChannelDiagnostic(void);
 diff --git a/Bridge/Sources/ABRuntime.m b/Bridge/Sources/ABRuntime.m
-index c3b9bee..d510ea6 100644
+index c3b9bee..e0e3f28 100644
 --- a/Bridge/Sources/ABRuntime.m
 +++ b/Bridge/Sources/ABRuntime.m
-@@ -242,2 +242,2 @@ BOOL ABConfigureRuntimeRoute(uintptr_t base) {
+@@ -82,0 +83,27 @@ static BOOL ReadRequiredU64(NSDictionary *dict, NSString *key, uint64_t *outVal)
++// Legacy profiles omit this field; supplied values must parse in full.
++static BOOL ReadSDKMetaFieldOffset(NSDictionary *offsets, uint64_t *outVal)
++{
++    id value = offsets[@"sdkMetaFieldOffset"];
++    if (!value) {
++        *outVal = 0xc0;
++        return YES;
++    }
++    uint64_t parsed = 0;
++    if ([value isKindOfClass:NSNumber.class]) {
++        parsed = [(NSNumber *)value unsignedLongLongValue];
++        if ([(NSNumber *)value doubleValue] != (double)parsed) return NO;
++    } else if ([value isKindOfClass:NSString.class]) {
++        NSScanner *scanner = [NSScanner scannerWithString:value];
++        unsigned long long number = 0;
++        BOOL hex = [value hasPrefix:@"0x"] || [value hasPrefix:@"0X"];
++        BOOL valid = hex ? [scanner scanHexLongLong:&number] : [scanner scanUnsignedLongLong:&number];
++        if (!valid || !scanner.isAtEnd) return NO;
++        parsed = (uint64_t)number;
++    } else {
++        return NO;
++    }
++    if (parsed < 0x10 || parsed > 0xff8 || parsed % 8 != 0) return NO;
++    *outVal = parsed;
++    return YES;
++}
++
+@@ -101,0 +129,2 @@ static void EnsureProfileLoaded(void) {
++    // Old profiles do not carry an instance-field offset.
++    runtimeProfile.sdkMetaFieldOffset = 0xc0;
+@@ -145,0 +175 @@ static void EnsureProfileLoaded(void) {
++            ok &= ReadSDKMetaFieldOffset(offsets, &runtimeProfile.sdkMetaFieldOffset);
+@@ -242,2 +272,2 @@ BOOL ABConfigureRuntimeRoute(uintptr_t base) {
 -BOOL ABManagedChannelReady(void) {
 -    if (!NSThread.isMainThread || !ABBase) return NO;
 +static BOOL ManagedChannelDependenciesReady(uintptr_t sdk)
 +{
-@@ -245 +244,0 @@ BOOL ABManagedChannelReady(void) {
+@@ -245 +274,0 @@ BOOL ABManagedChannelReady(void) {
 -    uintptr_t sdk = ExistingSDK();
-@@ -247 +246,2 @@ BOOL ABManagedChannelReady(void) {
+@@ -247 +276,2 @@ BOOL ABManagedChannelReady(void) {
 -    if (!sdk || !Pointer(sdk + 0xc0) || !Initialized(k)) return NO;
 +    // Both the SDK singleton and initialized tools class are needed before reading their fields.
 +    if (!sdk || !Initialized(k)) return NO;
-@@ -251,0 +252,39 @@ BOOL ABManagedChannelReady(void) {
+@@ -251,0 +282,39 @@ BOOL ABManagedChannelReady(void) {
 +BOOL ABManagedChannelReady(void)
 +{
 +    // Runtime pointers require the main thread and a configured host image.
 +    if (!NSThread.isMainThread || !ABBase) return NO;
 +    uintptr_t sdk = ExistingSDK();
-+    return ManagedChannelDependenciesReady(sdk) && Pointer(sdk + 0xc0);
++    return ManagedChannelDependenciesReady(sdk) && Pointer(sdk + ABActiveRuntimeProfile()->sdkMetaFieldOffset);
 +}
 +
 +// Report only readiness states; never include pointers, credentials or channel values.
@@ -63,7 +98,7 @@ index c3b9bee..d510ea6 100644
 +    // The required member cannot be read without the singleton.
 +    if (!sdk) return @"组件检查：SDK 实例尚未就绪";
 +    // This member is required by the existing readiness check.
-+    if (!Pointer(sdk + 0xc0)) return @"组件检查：SDK 成员尚未就绪";
++    if (!Pointer(sdk + (uintptr_t)p->sdkMetaFieldOffset)) return @"组件检查：SDK 成员尚未就绪";
 +    uintptr_t toolsClass = Pointer(ABBase + (uintptr_t)p->sdkExternalToolsClassSlot);
 +    // The tool singleton requires a readable class pointer.
 +    if (!toolsClass) return @"组件检查：外部工具类未找到";
@@ -77,26 +112,30 @@ index c3b9bee..d510ea6 100644
 +    return @"组件检查：已就绪";
 +}
 +
-@@ -326 +364,0 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
+@@ -326 +394,0 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
 -    if (!ABManagedChannelReady()) return Fail(error, @"游戏登录组件尚未就绪，请等到登录页后重试");
-@@ -329 +367,3 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
+@@ -329 +397,3 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
 -    if (!sdk || !Pointer(sdk + 0xc0)) return Fail(error, @"请等待登录组件初始化完成");
 +    // The getter requires the SDK singleton and external tools to be initialized.
 +    if (!ManagedChannelDependenciesReady(sdk)) return Fail(error, @"游戏登录组件尚未就绪，请等到登录页后重试");
 +    // The game initializes SDKMeta lazily on the first getter call.
-@@ -331,0 +372 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
+@@ -331,0 +402 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
 +    // Reject an absent or unexpected object before reading its fields.
-@@ -332,0 +374,2 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
+@@ -332,0 +404,2 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
 +    // Preserve the existing SDK readiness check after lazy initialization.
-+    if (!Pointer(sdk + 0xc0)) return Fail(error, @"请等待登录组件初始化完成");
++    if (!Pointer(sdk + (uintptr_t)p->sdkMetaFieldOffset)) return Fail(error, @"请等待登录组件初始化完成");
 diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift
-index f6350ce..c1a5e57 100644
+index f6350ce..4d2143c 100644
 --- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift
 +++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift
-@@ -395,0 +396,20 @@ public struct IL2CPPAutoResolver: Sendable {
-+        // The bridge reads this exact member before invoking the SDKMeta getter.
+@@ -396,3 +396,48 @@ public struct IL2CPPAutoResolver: Sendable {
+-        if let sdkIfaceSize = readCompiledInstanceSize(typeDefIndex: sdkInterfaceType.index, metaReg: metaReg, macho: macho),
+-           sdkIfaceSize < 0xc8 {
+-            abiVerificationIssues.append("U8.SDK.U8SDKInterface 实例大小（\(sdkIfaceSize) 字节）小于桥接层所需最小偏移（0xc8）")
++        // This instance member is persisted separately from image-relative addresses.
 +        let sdkInterfaceFields = metadata.fields(for: sdkInterfaceType.def)
 +        let sdkMetaFields = sdkInterfaceFields.enumerated().filter { $0.element.name == "m_sdkMeta" }
++        var sdkMetaFieldOffset: UInt64 = 0xc0
 +        if sdkMetaFields.count != 1 {
 +            abiVerificationIssues.append("U8SDKInterface.m_sdkMeta 字段无法唯一确定")
 +        } else if let compiledOffsets = readCompiledFieldOffsets(
@@ -107,14 +146,45 @@ index f6350ce..c1a5e57 100644
 +        ) {
 +            let field = sdkMetaFields[0]
 +            let fieldType = try readIl2CppType(atTypeIndex: field.element.typeIndex, metaReg: metaReg, macho: macho)
-+            if compiledOffsets[field.offset] != 0xc0 || fieldType.isStaticField || fieldType.typeEnum != 0x12 ||
-+                safeInt(fieldType.dataRaw, max: metadata.typeDefinitions.count - 1) != sdkMetaType.index {
-+                abiVerificationIssues.append("U8SDKInterface.m_sdkMeta 类型或编译偏移与桥接层的 0xc0 不符")
++            let offset = compiledOffsets[field.offset]
++            let instanceSize = readCompiledInstanceSize(typeDefIndex: sdkInterfaceType.index, metaReg: metaReg, macho: macho)
++            if fieldType.isStaticField || fieldType.typeEnum != 0x12 ||
++                safeInt(fieldType.dataRaw, max: metadata.typeDefinitions.count - 1) != sdkMetaType.index ||
++                offset < 0x10 || offset > 0xff8 || offset % 8 != 0 ||
++                instanceSize == nil || UInt64(offset) + 8 > UInt64(instanceSize ?? 0) {
++                abiVerificationIssues.append("U8SDKInterface.m_sdkMeta 类型、编译偏移或实例大小不兼容")
++            } else {
++                sdkMetaFieldOffset = UInt64(offset)
 +            }
 +        } else {
 +            abiVerificationIssues.append("无法读取 U8SDKInterface.m_sdkMeta 编译偏移")
 +        }
-@@ -1714,2 +1734,30 @@ private final class GlobalMetadataParser {
++
++        // The bridge still uses fixed offsets for these two fields.
++        let fixedFields: [(GlobalMetadataParser.TypeLookup, String, Int32, Bool)] = [
++            (sdkExternalToolsType, "s_instance", 0x10, true),
++            (networkerType, "m_overrideNetworkConfigs", 0x48, false),
++        ]
++        for (type, name, expectedOffset, isStatic) in fixedFields {
++            let fields = metadata.fields(for: type.def)
++            let matches = fields.enumerated().filter { $0.element.name == name }
++            guard matches.count == 1,
++                  let offsets = readCompiledFieldOffsets(
++                    typeDefIndex: type.index, fieldCount: fields.count, metaReg: metaReg, macho: macho
++                  ) else {
++                abiVerificationIssues.append("\(type.fullName).\(name) 字段无法唯一确定或读取编译偏移")
++                continue
++            }
++            let field = matches[0]
++            let fieldType = try readIl2CppType(atTypeIndex: field.element.typeIndex, metaReg: metaReg, macho: macho)
++            if offsets[field.offset] != expectedOffset || fieldType.isStaticField != isStatic {
++                abiVerificationIssues.append("\(type.fullName).\(name) 类型属性或编译偏移不兼容")
++            }
+@@ -555 +600,2 @@ public struct IL2CPPAutoResolver: Sendable {
+-            getCurrentSceneFn: getCurrentSceneRVA
++            getCurrentSceneFn: getCurrentSceneRVA,
++            sdkMetaFieldOffset: sdkMetaFieldOffset
+@@ -1714,2 +1760,30 @@ private final class GlobalMetadataParser {
 -        let typeStride = 88
 -        let typeCount = tdSize / typeStride
 +        let imageStride = 40
@@ -147,17 +217,17 @@ index f6350ce..c1a5e57 100644
 +        }
 +        // The observed 92-byte v29 layout inserts four bytes before the count fields.
 +        let countFieldsOffset = typeStride == 92 ? 4 : 0
-@@ -1728,2 +1776,2 @@ private final class GlobalMetadataParser {
+@@ -1728,2 +1802,2 @@ private final class GlobalMetadataParser {
 -                    methodCount: Int(Self.readUInt16LE(data, at: base + 0x40)),
 -                    fieldCount: Int(Self.readUInt16LE(data, at: base + 0x44))
 +                    methodCount: Int(Self.readUInt16LE(data, at: base + 0x40 + countFieldsOffset)),
 +                    fieldCount: Int(Self.readUInt16LE(data, at: base + 0x44 + countFieldsOffset))
-@@ -1735,4 +1782,0 @@ private final class GlobalMetadataParser {
+@@ -1735,4 +1808,0 @@ private final class GlobalMetadataParser {
 -        let imageStride = 40
 -        let imageCount = imgSize / imageStride
 -        var parsedImages: [ImageDef] = []
 -        parsedImages.reserveCapacity(imageCount)
-@@ -1740,12 +1784,4 @@ private final class GlobalMetadataParser {
+@@ -1740,12 +1810,4 @@ private final class GlobalMetadataParser {
 -
 -        for i in 0..<imageCount {
 -            let base = imgOff + i * imageStride
@@ -174,30 +244,77 @@ index f6350ce..c1a5e57 100644
 +            if image.typeStart >= 0 && image.typeStart <= typeCount && image.typeCount <= typeCount - image.typeStart {
 +                for t in image.typeStart..<(image.typeStart + image.typeCount) {
 +                    typeImageMap[t] = image.name
-@@ -1755 +1790,0 @@ private final class GlobalMetadataParser {
+@@ -1755 +1816,0 @@ private final class GlobalMetadataParser {
 -        self.images = parsedImages
 diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift
-index 9bb7df9..cd13c4f 100644
+index 9bb7df9..75ccd51 100644
 --- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift
 +++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift
 @@ -113 +113 @@ public enum BuiltInKitRepository {
 -    public static let lockedManifestSHA256 = "e195d85e2efd5eecf48a581e6108f9346f482fa8a6835baa740155ede5ff7c47"
-+    public static let lockedManifestSHA256 = "b9b611301b831538f609efb7ae6a4d02abb4d71e8617c4d772f47c18b9922990"
++    public static let lockedManifestSHA256 = "9881975bd3e5b1a5dd84646da11cd6061d81c00d48a3d65a138b87ca72384f1f"
+diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/RuntimeOffsetProfile.swift b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/RuntimeOffsetProfile.swift
+index f13cf55..b34379e 100644
+--- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/RuntimeOffsetProfile.swift
++++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/RuntimeOffsetProfile.swift
+@@ -3 +3 @@ import Foundation
+-/// All 14 Unity IL2CPP runtime RVAs required by `ABRuntime.m` inside `ABLoginBridge.dylib`.
++/// Runtime RVAs and the SDKMeta instance-field offset used by `ABRuntime.m`.
+@@ -4,0 +5,4 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++    /// Legacy profiles omit this field and use the bridge's original offset.
++    public static let legacySDKMetaFieldOffset: UInt64 = 0xc0
++    /// Byte offset of the SDKMeta reference within the SDK instance.
++    public let sdkMetaFieldOffset: UInt64
+@@ -53 +57,2 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
+-        getCurrentSceneFn: UInt64
++        getCurrentSceneFn: UInt64,
++        sdkMetaFieldOffset: UInt64 = legacySDKMetaFieldOffset
+@@ -54,0 +60 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++        self.sdkMetaFieldOffset = sdkMetaFieldOffset
+@@ -71,0 +78 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++        case sdkMetaFieldOffset
+@@ -89,0 +97,3 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++        self.sdkMetaFieldOffset = c.contains(.sdkMetaFieldOffset)
++            ? try Self.decodeFlexUInt64(c, key: .sdkMetaFieldOffset)
++            : Self.legacySDKMetaFieldOffset
+@@ -107,0 +118 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++        try c.encode(Self.hexString(sdkMetaFieldOffset), forKey: .sdkMetaFieldOffset)
+@@ -144,0 +156,5 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++        // This is an object-field offset, not a Unity image-relative address.
++        guard sdkMetaFieldOffset >= 0x10, sdkMetaFieldOffset <= 0xff8,
++              sdkMetaFieldOffset.isMultiple(of: 8) else {
++            throw PatchError.invalidCustomProfile("sdkMetaFieldOffset 必须为 0x10...0xff8 内的 8 字节对齐值")
++        }
+@@ -153,0 +170 @@ public struct IL2CPPOffsetSet: Sendable, Hashable, Codable {
++            "sdkMetaFieldOffset": Self.hexString(sdkMetaFieldOffset),
+@@ -472,0 +490,6 @@ public struct RuntimeOffsetProfile: Sendable, Hashable, Codable, Identifiable {
++        // Do not accept a fractional number as a different instance-field offset.
++        if let number = offsetsDict["sdkMetaFieldOffset"] as? NSNumber,
++           number.doubleValue != Double(number.uint64Value) {
++            throw PatchError.invalidCustomProfile("sdkMetaFieldOffset 必须是整数")
++        }
++
+@@ -487 +510,4 @@ public struct RuntimeOffsetProfile: Sendable, Hashable, Codable, Identifiable {
+-            getCurrentSceneFn: try reqOffset("getCurrentSceneFn")
++            getCurrentSceneFn: try reqOffset("getCurrentSceneFn"),
++            sdkMetaFieldOffset: offsetsDict["sdkMetaFieldOffset"] == nil
++                ? IL2CPPOffsetSet.legacySDKMetaFieldOffset
++                : try reqOffset("sdkMetaFieldOffset")
 diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
-index 95f0650..3e10d0a 100644
+index 95f0650..197de83 100644
 --- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
 +++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
 @@ -40 +40 @@
 -  "payload_sha256": "0d09c4b692bd703ce2b0c1c44e769fe4cccdb9883509d2bf433ea564cb352129",
-+  "payload_sha256": "78b57045c977c2ecaae32009b11256b0bc4029d27969922deb24e183c0a8dbb8",
++  "payload_sha256": "8c10ad10967e05f1488878ede8101c0def30a943de95b84281fa4aff47d8c233",
 @@ -51 +51 @@
 -    "Payload/Arknights.app/ABBuildInfo.json": "69b215042a33f57fd91ef163c2305ee2ad568bb461c343764df95c7ff17b40c5",
-+    "Payload/Arknights.app/ABBuildInfo.json": "529bc51d49331980b8d3ea55e5e3bf3433fe1d2d50957f28bd33eb5e39052837",
++    "Payload/Arknights.app/ABBuildInfo.json": "5c6eda715d6fd88a6925e447939fe610dacd02dec3366e89101685b764118390",
 @@ -66 +66 @@
 -    "Payload/Arknights.app/Frameworks/ABLoginBridge.dylib": "3013eb5ca5cdee2baa8a3bcae6cc952eb119c19e37139abf8234e8107b276e84",
-+    "Payload/Arknights.app/Frameworks/ABLoginBridge.dylib": "3843a3e2ff8383dd40a1a40019e68c589ca2ed2a6352b1fa7cad9e81dd4567c9",
++    "Payload/Arknights.app/Frameworks/ABLoginBridge.dylib": "4896848e37610dc3e42d6c95e0a229339930e22c7c8f4f8f901ea234e8bb1fb5",
 diff --git a/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift b/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift
-index dfcd7f2..e5bd9f0 100644
+index dfcd7f2..278f786 100644
 --- a/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift
 +++ b/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift
 @@ -20,0 +21,45 @@ final class IL2CPPAndOptionsTests: XCTestCase {
@@ -246,7 +363,20 @@ index dfcd7f2..e5bd9f0 100644
 +        }
 +    }
 +
-@@ -413,0 +459,18 @@ final class IL2CPPAndOptionsTests: XCTestCase {
+@@ -104,0 +150,12 @@ final class IL2CPPAndOptionsTests: XCTestCase {
++        // Profiles saved before sdkMetaFieldOffset existed retain their previous behavior.
++        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: prettyJSON) as? [String: Any])
++        var legacyOffsets = try XCTUnwrap(legacy["il2cppOffsets"] as? [String: Any])
++        legacyOffsets.removeValue(forKey: "sdkMetaFieldOffset")
++        legacy["il2cppOffsets"] = legacyOffsets
++        let legacyJSON = try JSONSerialization.data(withJSONObject: legacy)
++        XCTAssertEqual(try RuntimeOffsetProfile.decode(from: legacyJSON).il2cppOffsets.sdkMetaFieldOffset, 0xc0)
++        legacyOffsets["sdkMetaFieldOffset"] = "0xb1"
++        legacy["il2cppOffsets"] = legacyOffsets
++        let invalidOffsetJSON = try JSONSerialization.data(withJSONObject: legacy)
++        XCTAssertThrowsError(try RuntimeOffsetProfile.decode(from: invalidOffsetJSON))
++
+@@ -413,0 +471,18 @@ final class IL2CPPAndOptionsTests: XCTestCase {
 +        // Keep the same synthetic runtime and encode only its v29 type records in the 92-byte layout.
 +        let extendedFixture = try SyntheticIL2CPPFixture.build(
 +            useChainedFixups: true,
@@ -265,9 +395,9 @@ index dfcd7f2..e5bd9f0 100644
 +        XCTAssertTrue(extendedReport.isConfirmedCompatible)
 +        XCTAssertEqual(extendedReport.profile?.il2cppOffsets, extendedFixture.expectedOffsets)
 +
-@@ -519,0 +583,18 @@ final class IL2CPPAndOptionsTests: XCTestCase {
+@@ -519,0 +595,63 @@ final class IL2CPPAndOptionsTests: XCTestCase {
 +
-+        // A valid instance size alone must not accept a moved SDKMeta field.
++        // A moved SDKMeta field is carried into the runtime profile after ABI validation.
 +        let shiftedMetaFixture = try SyntheticIL2CPPFixture.build(
 +            useChainedFixups: true,
 +            networkConfigStringFields: 12,
@@ -282,34 +412,106 @@ index dfcd7f2..e5bd9f0 100644
 +            unityFrameworkData: shiftedMetaFixture.unityFramework,
 +            hostProfile: host
 +        )
-+        XCTAssertFalse(shiftedMetaReport.isConfirmedCompatible)
-+        XCTAssertTrue(shiftedMetaReport.unverifiedReasons.contains { $0.contains("U8SDKInterface.m_sdkMeta") })
-@@ -607 +688,3 @@ private struct SyntheticIL2CPPFixture {
++        XCTAssertTrue(shiftedMetaReport.isConfirmedCompatible)
++        XCTAssertEqual(shiftedMetaReport.profile?.il2cppOffsets.sdkMetaFieldOffset, 0xb0)
++        let shiftedProfile = try XCTUnwrap(shiftedMetaReport.profile)
++        let shiftedJSON = try shiftedProfile.encodeToPrettyJSONData()
++        let shiftedPlist = try shiftedProfile.encodeToRuntimeProfilePlistData()
++        XCTAssertEqual(try RuntimeOffsetProfile.decode(from: shiftedJSON).il2cppOffsets.sdkMetaFieldOffset, 0xb0)
++        XCTAssertEqual(try RuntimeOffsetProfile.decode(from: shiftedPlist).il2cppOffsets.sdkMetaFieldOffset, 0xb0)
++
++        // Invalid field offsets cannot become a runtime profile.
++        for invalidOffset: Int32 in [0xb1, -1, 0x100] {
++            let fixture = try SyntheticIL2CPPFixture.build(
++                useChainedFixups: true,
++                networkConfigStringFields: 12,
++                networkConfigDevOffsetOverride: nil,
++                networkConfigSizeOverride: nil,
++                emitAmbiguousDoubleIntersect: false,
++                emitDuplicateNetworkerSlotInDataConst: false,
++                sdkInterfaceMetaOffset: invalidOffset
++            )
++            let report = try resolver.resolve(
++                globalMetadataData: fixture.globalMetadata,
++                unityFrameworkData: fixture.unityFramework,
++                hostProfile: host
++            )
++            XCTAssertFalse(report.isConfirmedCompatible)
++            XCTAssertTrue(report.unverifiedReasons.contains { $0.contains("U8SDKInterface.m_sdkMeta") })
++        }
++
++        // Fields still accessed at fixed offsets must match the bridge's layout.
++        let shiftedDependencies = try SyntheticIL2CPPFixture.build(
++            useChainedFixups: true,
++            networkConfigStringFields: 12,
++            networkConfigDevOffsetOverride: nil,
++            networkConfigSizeOverride: nil,
++            emitAmbiguousDoubleIntersect: false,
++            emitDuplicateNetworkerSlotInDataConst: false,
++            externalToolsOffset: 0x18,
++            networkerOverrideOffset: 0x50
++        )
++        let dependencyReport = try resolver.resolve(
++            globalMetadataData: shiftedDependencies.globalMetadata,
++            unityFrameworkData: shiftedDependencies.unityFramework,
++            hostProfile: host
++        )
++        XCTAssertFalse(dependencyReport.isConfirmedCompatible)
++        XCTAssertTrue(dependencyReport.unverifiedReasons.contains { $0.contains("SDKExternalTools.s_instance") })
++        XCTAssertTrue(dependencyReport.unverifiedReasons.contains { $0.contains("Networker.m_overrideNetworkConfigs") })
+@@ -607 +745,5 @@ private struct SyntheticIL2CPPFixture {
 -        sdkInterfaceSizeOverride: UInt32? = nil
 +        sdkInterfaceSizeOverride: UInt32? = nil,
 +        sdkInterfaceMetaOffset: Int32 = 0xc0,
++        externalToolsOffset: Int32 = 0x10,
++        networkerOverrideOffset: Int32 = 0x48,
 +        typeRecordWidth: Int = 88
-@@ -654,0 +738,3 @@ private struct SyntheticIL2CPPFixture {
+@@ -654,0 +797,9 @@ private struct SyntheticIL2CPPFixture {
 +        let sdkInterfaceFieldStart = Int32(fields.count)
 +        fields.append((addStr("m_sdkMeta"), 6, 0x0400_0100))
 +
-@@ -722 +808 @@ private struct SyntheticIL2CPPFixture {
++        let sdkExternalToolsFieldStart = Int32(fields.count)
++        fields.append((addStr("s_instance"), 14, 0x0400_0110))
++
++        let networkerFieldStart = Int32(fields.count)
++        fields.append((addStr("m_overrideNetworkConfigs"), 8, 0x0400_0111))
++
+@@ -721,3 +872,3 @@ private struct SyntheticIL2CPPFixture {
+-            .init(ns: "Torappu.Network", name: "Networker", byvalTypeIdx: 3, parentIdx: 9, fieldStart: 0, fieldCount: 0, methodStart: 2, methodCount: 2),
 -            .init(ns: "U8.SDK", name: "U8SDKInterface", byvalTypeIdx: 4, parentIdx: -1, fieldStart: 0, fieldCount: 0, methodStart: 4, methodCount: 4),
+-            .init(ns: "U8.SDK", name: "SDKExternalTools", byvalTypeIdx: 5, parentIdx: -1, fieldStart: 0, fieldCount: 0, methodStart: 8, methodCount: 1),
++            .init(ns: "Torappu.Network", name: "Networker", byvalTypeIdx: 3, parentIdx: 9, fieldStart: networkerFieldStart, fieldCount: 1, methodStart: 2, methodCount: 2),
 +            .init(ns: "U8.SDK", name: "U8SDKInterface", byvalTypeIdx: 4, parentIdx: -1, fieldStart: sdkInterfaceFieldStart, fieldCount: 1, methodStart: 4, methodCount: 4),
-@@ -797 +883 @@ private struct SyntheticIL2CPPFixture {
++            .init(ns: "U8.SDK", name: "SDKExternalTools", byvalTypeIdx: 5, parentIdx: -1, fieldStart: sdkExternalToolsFieldStart, fieldCount: 1, methodStart: 8, methodCount: 1),
+@@ -797 +948 @@ private struct SyntheticIL2CPPFixture {
 -            var rec = Data(count: 88)
 +            var rec = Data(count: typeRecordWidth)
-@@ -805,2 +891,3 @@ private struct SyntheticIL2CPPFixture {
+@@ -805,2 +956,3 @@ private struct SyntheticIL2CPPFixture {
 -            putU16(&rec, at: 0x40, td.methodCount)
 -            putU16(&rec, at: 0x44, td.fieldCount)
 +            let countFieldsOffset = typeRecordWidth - 88
 +            putU16(&rec, at: 0x40 + countFieldsOffset, td.methodCount)
 +            putU16(&rec, at: 0x44 + countFieldsOffset, td.fieldCount)
-@@ -810 +897 @@ private struct SyntheticIL2CPPFixture {
+@@ -810 +962 @@ private struct SyntheticIL2CPPFixture {
 -        putI32(&meta, at: 0xA4, Int32(typeDefsIn.count * 88))
 +        putI32(&meta, at: 0xA4, Int32(typeDefsIn.count * typeRecordWidth))
-@@ -1006,0 +1094,2 @@ private struct SyntheticIL2CPPFixture {
+@@ -964,0 +1117 @@ private struct SyntheticIL2CPPFixture {
++            (5, 0x12, false),              // 14: static CLASS SDKExternalTools
+@@ -970 +1123 @@ private struct SyntheticIL2CPPFixture {
+-            putU32(&macho, at: Int(tRVA) + 8, UInt32(tc.typeEnum) << 16)
++            putU32(&macho, at: Int(tRVA) + 8, (UInt32(tc.typeEnum) << 16) | (i == 14 ? 0x10 : 0))
+@@ -1006,0 +1160,6 @@ private struct SyntheticIL2CPPFixture {
 +        let sdkInterfaceOffsetsRVA: UInt64 = 0x8A70
 +        putI32(&macho, at: Int(sdkInterfaceOffsetsRVA), sdkInterfaceMetaOffset)
-@@ -1012,0 +1102 @@ private struct SyntheticIL2CPPFixture {
++        let externalToolsOffsetsRVA: UInt64 = 0x8AE0
++        putI32(&macho, at: Int(externalToolsOffsetsRVA), externalToolsOffset)
++        let networkerOffsetsRVA: UInt64 = 0x8AE8
++        putI32(&macho, at: Int(networkerOffsetsRVA), networkerOverrideOffset)
+@@ -1012,0 +1172,3 @@ private struct SyntheticIL2CPPFixture {
++        putU64(&macho, at: Int(fieldOffsetsPtrArrayRVA) + 3 * 8, encodePtr(networkerOffsetsRVA))
 +        putU64(&macho, at: Int(fieldOffsetsPtrArrayRVA) + 4 * 8, encodePtr(sdkInterfaceOffsetsRVA))
++        putU64(&macho, at: Int(fieldOffsetsPtrArrayRVA) + 5 * 8, encodePtr(externalToolsOffsetsRVA))
+@@ -1150 +1312,2 @@ private struct SyntheticIL2CPPFixture {
+-            getCurrentSceneFn: rvaGetCurrentScene
++            getCurrentSceneFn: rvaGetCurrentScene,
++            sdkMetaFieldOffset: UInt64(bitPattern: Int64(sdkInterfaceMetaOffset))
