@@ -1,5 +1,9 @@
 # Arknights-Bilibili-for-IOS
 
+## macOS 一键修补（develop）
+
+下载 [tool-macos-arm64.zip](./tool-macos-arm64.zip)，完整解压后将一份已解密的原版 IPA 放入工具目录，双击 `一键修补.command`。输出目录包含未签名 IPA、压缩包和日志。支持 Apple Silicon、macOS 14 及以上，安装前需要另行签名。[使用说明](./tool-macos-arm64/README.md) · [适配记录](./BUILD84-ADAPTATION.md)
+
 明日方舟 v7.5 修补工具
 
 [官服与 B 服双登录的实现逻辑及后续版本维护](./IMPLEMENTATION.md)
