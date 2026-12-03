@@ -1,39 +1,22 @@
 # Arknights-Bilibili-for-IOS
 
-## macOS 一键修补（develop）
+<!-- Created by Xuyiming -->
 
-下载 [tool-macos-arm64.zip](./tool-macos-arm64.zip)，完整解压后将一份已解密的原版 IPA 放入工具目录，双击 `一键修补.command`。输出目录包含未签名 IPA、压缩包和日志。支持 Apple Silicon、macOS 14 及以上，安装前需要另行签名。[使用说明](./tool-macos-arm64/README.md) · [适配记录](./BUILD84-ADAPTATION.md)
+这是明日方舟 iOS 的官服与 B 服登录修补工具。当前一键工具适用于 **Apple Silicon Mac、macOS 14 或更高版本**。
 
-明日方舟 v7.5 修补工具
+## 使用
 
-[官服与 B 服双登录的实现逻辑及后续版本维护](./IMPLEMENTATION.md)
+1. 下载 [tool-macos-arm64.zip](./tool-macos-arm64.zip) 并完整解压。
+2. 将一份已解密的明日方舟原始 `.ipa` 放入解压后的工具目录。该目录应只有这一份 IPA。
+3. 双击 `一键修补.command`。工具会先校验组件，再自动匹配并修补。
+4. 完成后，在 `output` 下的独立时间目录中找到未签名 `.ipa`、`.ipa.zip` 和 `patch.log`。解压 ZIP 后用签名工具安装。
 
-!!!!!写在前面:
-官方目前并未限制更改登录手段同时也没有提倡更改登录手段
-砸壳ipa和自签名请自己想办法
-本项目不承担账号损失
+工具保留输入 IPA，每次运行创建新的输出目录。自动匹配发现游戏结构不兼容时会停止，可使用 `patch.log` 排查。输入 IPA 已是压缩格式，输出 ZIP 可能与其大小接近，请为 IPA 和 ZIP 两份输出预留足够空间。
 
+修补生成的是未签名 IPA，使用签名工具安装后需在设备上验证启动和登录。项目不提供 IPA 来源、解密或签名服务。工具不联网，也不索要账号或证书。
 
-用法：完整解压，把一个砸壳 IPA 拖入根目录，双击“开始修补.bat”。
-成功后在 output/ 生成带时间戳的未签名 IPA 和 report.json，再用 iLoader 签名安装。
-需要 Python 3.11+。原包不覆盖；根目录零个或多个 IPA 时停止。
+## 源码与适配记录
 
-取消的限制：
-- 不再要求来源于某个网站，不核对输入 IPA 的 SHA256 白名单。
-- 不再核对输入宿主可执行文件的完整 SHA256。
-- 允许容器压缩、ZIP 注释、签名数据等变化，只要下列结构检查仍通过。
+[实施与适配记录](./IMPLEMENTATION.md) 包含 2.8.01 / build 84 的修复、验证、重建步骤和后续版本维护说明。[build84-swift.patch](./build84-swift.patch) 保存基于上游 Swift 工具 v1.1.0 的源码改动。
 
-仍有的适配边界：
-- v7.5 对应明日方舟 2.7.81 / build 71、原 Bundle ID 和 app 目录结构。
-- 检查所有可识别可执行文件的加密状态；不能仅改 cryptid 冒充砸壳。
-- 保留宿主架构、构建 UUID、补丁位置的原始字节和 Mach-O 结构检查。
-- 不匹配会停止，不能把任何版本的砸壳包都当成已适配。
-- 既有桥接二进制没有修改，其运行时代码指纹保护仍然存在。
-  打包成功仅表示静态步骤通过，不保证任意来源包可以启动或登录。
-
-仍校验工具组件完整性、输出 ZIP CRC、写入内容和输出哈希；它们不是输入原包白名单。
-check 命令只检查结构元数据；实际 patch 时才核对所有修改位置。
-脚本不联网、不解密、不签名、不索要账号或证书。
-预留约 4GB 输出空间，签名软件可能另需空间。
-
-
+原作者 v7.5.1 的 Windows 批处理工具和历史版本说明见[原项目发布页](https://github.com/lazhire/Arknights-Bilibili-for-IOS/releases/tag/bat)。原作者后续也发布了 [2.8.01 的 v7.6](https://github.com/lazhire/Arknights-Bilibili-for-IOS/releases/tag/v2.8.01)。
