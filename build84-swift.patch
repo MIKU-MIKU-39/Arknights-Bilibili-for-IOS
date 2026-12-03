@@ -1,0 +1,315 @@
+diff --git a/Bridge/Sources/ABBootstrap.m b/Bridge/Sources/ABBootstrap.m
+index 375426a..ecd618a 100644
+--- a/Bridge/Sources/ABBootstrap.m
++++ b/Bridge/Sources/ABBootstrap.m
+@@ -457,6 +457,7 @@ - (void)diagnostic:(UILongPressGestureRecognizer *)gesture {
+-    [self message:[NSString stringWithFormat:@"%@\n%@\nSDK: %s\n%@\n%@",
+-                   self.note ?: ABLoginState(),
+-                   ABChannelStateDiagnostic(),
+-                   ABSDKLoadDiagnostic(),
+-                   ABIL2CPPExportDiagnostic(),
+-                   ABRuntimeRouteStatus()]];
++    [self message:[NSString stringWithFormat:@"%@\n%@\nSDK: %s\n%@\n%@\n%@",
++                                             self.note ?: ABLoginState(),
++                                             ABChannelStateDiagnostic(),
++                                             ABSDKLoadDiagnostic(),
++                                             ABIL2CPPExportDiagnostic(),
++                                             ABManagedChannelDiagnostic(),
++                                             ABRuntimeRouteStatus()]];
+diff --git a/Bridge/Sources/ABBridge.h b/Bridge/Sources/ABBridge.h
+index 0608324..5e672ba 100644
+--- a/Bridge/Sources/ABBridge.h
++++ b/Bridge/Sources/ABBridge.h
+@@ -60,0 +61 @@ NSString *ABRuntimeRouteStatus(void);
++NSString *ABManagedChannelDiagnostic(void);
+diff --git a/Bridge/Sources/ABRuntime.m b/Bridge/Sources/ABRuntime.m
+index c3b9bee..d510ea6 100644
+--- a/Bridge/Sources/ABRuntime.m
++++ b/Bridge/Sources/ABRuntime.m
+@@ -242,2 +242,2 @@ BOOL ABConfigureRuntimeRoute(uintptr_t base) {
+-BOOL ABManagedChannelReady(void) {
+-    if (!NSThread.isMainThread || !ABBase) return NO;
++static BOOL ManagedChannelDependenciesReady(uintptr_t sdk)
++{
+@@ -245 +244,0 @@ BOOL ABManagedChannelReady(void) {
+-    uintptr_t sdk = ExistingSDK();
+@@ -247 +246,2 @@ BOOL ABManagedChannelReady(void) {
+-    if (!sdk || !Pointer(sdk + 0xc0) || !Initialized(k)) return NO;
++    // Both the SDK singleton and initialized tools class are needed before reading their fields.
++    if (!sdk || !Initialized(k)) return NO;
+@@ -251,0 +252,39 @@ BOOL ABManagedChannelReady(void) {
++BOOL ABManagedChannelReady(void)
++{
++    // Runtime pointers require the main thread and a configured host image.
++    if (!NSThread.isMainThread || !ABBase) return NO;
++    uintptr_t sdk = ExistingSDK();
++    return ManagedChannelDependenciesReady(sdk) && Pointer(sdk + 0xc0);
++}
++
++// Report only readiness states; never include pointers, credentials or channel values.
++NSString *ABManagedChannelDiagnostic(void)
++{
++    // Managed runtime access is restricted to the main thread.
++    if (!NSThread.isMainThread) return @"组件检查：未在主线程";
++    // The host image must be located before reading offsets.
++    if (!ABBase) return @"组件检查：运行时尚未配置";
++    const ABRuntimeOffsetProfile *p = ABActiveRuntimeProfile();
++    uintptr_t sdkClass = Pointer(ABBase + (uintptr_t)p->sdkInterfaceClassSlot);
++    // Subsequent SDK checks require a readable class pointer.
++    if (!sdkClass) return @"组件检查：SDK 类未找到";
++    // Static fields require an initialized SDK class.
++    if (!Initialized(sdkClass)) return @"组件检查：SDK 类尚未初始化";
++    uintptr_t sdk = Pointer(Pointer(sdkClass + 0xb8));
++    // The required member cannot be read without the singleton.
++    if (!sdk) return @"组件检查：SDK 实例尚未就绪";
++    // This member is required by the existing readiness check.
++    if (!Pointer(sdk + 0xc0)) return @"组件检查：SDK 成员尚未就绪";
++    uintptr_t toolsClass = Pointer(ABBase + (uintptr_t)p->sdkExternalToolsClassSlot);
++    // The tool singleton requires a readable class pointer.
++    if (!toolsClass) return @"组件检查：外部工具类未找到";
++    // Static fields require an initialized tool class.
++    if (!Initialized(toolsClass)) return @"组件检查：外部工具类尚未初始化";
++    uintptr_t tools = Pointer(Pointer(toolsClass + 0xb8) + 0x10);
++    // The instance must exist before reading its class.
++    if (!tools) return @"组件检查：外部工具实例尚未就绪";
++    // A readable instance class is the final readiness condition.
++    if (!Pointer(tools)) return @"组件检查：外部工具实例类不可读";
++    return @"组件检查：已就绪";
++}
++
+@@ -326 +364,0 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
+-    if (!ABManagedChannelReady()) return Fail(error, @"游戏登录组件尚未就绪，请等到登录页后重试");
+@@ -329 +367,3 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
+-    if (!sdk || !Pointer(sdk + 0xc0)) return Fail(error, @"请等待登录组件初始化完成");
++    // The getter requires the SDK singleton and external tools to be initialized.
++    if (!ManagedChannelDependenciesReady(sdk)) return Fail(error, @"游戏登录组件尚未就绪，请等到登录页后重试");
++    // The game initializes SDKMeta lazily on the first getter call.
+@@ -331,0 +372 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
++    // Reject an absent or unexpected object before reading its fields.
+@@ -332,0 +374,2 @@ BOOL ABApplyChannel(BOOL bili, BOOL clearAuth, NSError **error) {
++    // Preserve the existing SDK readiness check after lazy initialization.
++    if (!Pointer(sdk + 0xc0)) return Fail(error, @"请等待登录组件初始化完成");
+diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift
+index f6350ce..c1a5e57 100644
+--- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift
++++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/HostIdentification/IL2CPPAutoResolver.swift
+@@ -395,0 +396,20 @@ public struct IL2CPPAutoResolver: Sendable {
++        // The bridge reads this exact member before invoking the SDKMeta getter.
++        let sdkInterfaceFields = metadata.fields(for: sdkInterfaceType.def)
++        let sdkMetaFields = sdkInterfaceFields.enumerated().filter { $0.element.name == "m_sdkMeta" }
++        if sdkMetaFields.count != 1 {
++            abiVerificationIssues.append("U8SDKInterface.m_sdkMeta 字段无法唯一确定")
++        } else if let compiledOffsets = readCompiledFieldOffsets(
++            typeDefIndex: sdkInterfaceType.index,
++            fieldCount: sdkInterfaceFields.count,
++            metaReg: metaReg,
++            macho: macho
++        ) {
++            let field = sdkMetaFields[0]
++            let fieldType = try readIl2CppType(atTypeIndex: field.element.typeIndex, metaReg: metaReg, macho: macho)
++            if compiledOffsets[field.offset] != 0xc0 || fieldType.isStaticField || fieldType.typeEnum != 0x12 ||
++                safeInt(fieldType.dataRaw, max: metadata.typeDefinitions.count - 1) != sdkMetaType.index {
++                abiVerificationIssues.append("U8SDKInterface.m_sdkMeta 类型或编译偏移与桥接层的 0xc0 不符")
++            }
++        } else {
++            abiVerificationIssues.append("无法读取 U8SDKInterface.m_sdkMeta 编译偏移")
++        }
+@@ -1714,2 +1734,30 @@ private final class GlobalMetadataParser {
+-        let typeStride = 88
+-        let typeCount = tdSize / typeStride
++        let imageStride = 40
++        guard imgSize.isMultiple(of: imageStride) else {
++            throw PatchError.autoResolutionFailed("global-metadata.dat 的 images 表包含不完整的记录")
++        }
++        let imageCount = imgSize / imageStride
++        var parsedImages: [ImageDef] = []
++        parsedImages.reserveCapacity(imageCount)
++        for i in 0..<imageCount {
++            let base = imgOff + i * imageStride
++            let nameIndex = Self.readUInt32LE(data, at: base)
++            let name = Self.readString(data: data, tableOffset: strOff, tableSize: strSize, index: nameIndex)
++            let start = Int(Self.readInt32LE(data, at: base + 8))
++            let count = Int(Self.readUInt32LE(data, at: base + 12))
++            parsedImages.append(ImageDef(name: name, typeStart: start, typeCount: count))
++        }
++        self.images = parsedImages
++
++        // Each type belongs to one image. Check the declared count before interpreting any type fields.
++        let typeCount = parsedImages.reduce(0) { $0 + $1.typeCount }
++        guard typeCount > 0, tdSize.isMultiple(of: typeCount) else {
++            throw PatchError.autoResolutionFailed("类型表长度 \(tdSize) 字节与模块声明的 \(typeCount) 个类型不符")
++        }
++        let typeStride = tdSize / typeCount
++        guard typeStride == 88 || (ver == 29 && typeStride == 92) else {
++            throw PatchError.autoResolutionFailed(
++                "元数据 v\(ver) 的 \(imageCount) 个模块声明了 \(typeCount) 个类型，每条 \(typeStride) 字节；当前字段解析支持 88 字节记录和 v29 的 92 字节记录"
++            )
++        }
++        // The observed 92-byte v29 layout inserts four bytes before the count fields.
++        let countFieldsOffset = typeStride == 92 ? 4 : 0
+@@ -1728,2 +1776,2 @@ private final class GlobalMetadataParser {
+-                    methodCount: Int(Self.readUInt16LE(data, at: base + 0x40)),
+-                    fieldCount: Int(Self.readUInt16LE(data, at: base + 0x44))
++                    methodCount: Int(Self.readUInt16LE(data, at: base + 0x40 + countFieldsOffset)),
++                    fieldCount: Int(Self.readUInt16LE(data, at: base + 0x44 + countFieldsOffset))
+@@ -1735,4 +1782,0 @@ private final class GlobalMetadataParser {
+-        let imageStride = 40
+-        let imageCount = imgSize / imageStride
+-        var parsedImages: [ImageDef] = []
+-        parsedImages.reserveCapacity(imageCount)
+@@ -1740,12 +1784,4 @@ private final class GlobalMetadataParser {
+-
+-        for i in 0..<imageCount {
+-            let base = imgOff + i * imageStride
+-            let nameIdx = Self.readUInt32LE(data, at: base + 0x00)
+-            let typeStart = Int(Self.readInt32LE(data, at: base + 0x08))
+-            let imgTypeCountU = Self.readUInt32LE(data, at: base + 0x0C)
+-            let imgName = Self.readString(data: data, tableOffset: strOff, tableSize: strSize, index: nameIdx)
+-            let imgTypeCount = Int(min(UInt64(imgTypeCountU), UInt64(typeCount)))
+-            parsedImages.append(ImageDef(name: imgName, typeStart: typeStart, typeCount: imgTypeCount))
+-            if typeStart >= 0 && typeStart <= typeCount && imgTypeCount <= typeCount - typeStart {
+-                for t in typeStart..<(typeStart + imgTypeCount) {
+-                    typeImageMap[t] = imgName
++        for image in parsedImages {
++            if image.typeStart >= 0 && image.typeStart <= typeCount && image.typeCount <= typeCount - image.typeStart {
++                for t in image.typeStart..<(image.typeStart + image.typeCount) {
++                    typeImageMap[t] = image.name
+@@ -1755 +1790,0 @@ private final class GlobalMetadataParser {
+-        self.images = parsedImages
+diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift
+index 9bb7df9..cd13c4f 100644
+--- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift
++++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Models/PatchKitModels.swift
+@@ -113 +113 @@ public enum BuiltInKitRepository {
+-    public static let lockedManifestSHA256 = "e195d85e2efd5eecf48a581e6108f9346f482fa8a6835baa740155ede5ff7c47"
++    public static let lockedManifestSHA256 = "b9b611301b831538f609efb7ae6a4d02abb4d71e8617c4d772f47c18b9922990"
+diff --git a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
+index 95f0650..3e10d0a 100644
+--- a/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
++++ b/Packages/IPAPatcherCore/Sources/IPAPatcherCore/Resources/Kits/carrier-2.7.91/manifest.json
+@@ -40 +40 @@
+-  "payload_sha256": "0d09c4b692bd703ce2b0c1c44e769fe4cccdb9883509d2bf433ea564cb352129",
++  "payload_sha256": "78b57045c977c2ecaae32009b11256b0bc4029d27969922deb24e183c0a8dbb8",
+@@ -51 +51 @@
+-    "Payload/Arknights.app/ABBuildInfo.json": "69b215042a33f57fd91ef163c2305ee2ad568bb461c343764df95c7ff17b40c5",
++    "Payload/Arknights.app/ABBuildInfo.json": "529bc51d49331980b8d3ea55e5e3bf3433fe1d2d50957f28bd33eb5e39052837",
+@@ -66 +66 @@
+-    "Payload/Arknights.app/Frameworks/ABLoginBridge.dylib": "3013eb5ca5cdee2baa8a3bcae6cc952eb119c19e37139abf8234e8107b276e84",
++    "Payload/Arknights.app/Frameworks/ABLoginBridge.dylib": "3843a3e2ff8383dd40a1a40019e68c589ca2ed2a6352b1fa7cad9e81dd4567c9",
+diff --git a/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift b/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift
+index dfcd7f2..e5bd9f0 100644
+--- a/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift
++++ b/Packages/IPAPatcherCore/Tests/IPAPatcherCoreTests/IL2CPPAndOptionsTests.swift
+@@ -20,0 +21,45 @@ final class IL2CPPAndOptionsTests: XCTestCase {
++    func testTypeCountUsesImageDeclarationsWhenTableLengthIsDivisibleBy88And96() {
++        let typeCount = 22
++        let tableLength = typeCount * 96
++        XCTAssertEqual(tableLength / 88, 24)
++        XCTAssertTrue(tableLength.isMultiple(of: 88))
++
++        let stringStart = 0x100
++        let typeStart = stringStart + 4
++        let imageStart = typeStart + tableLength
++        var metadata = Data(repeating: 0, count: imageStart + 2 * 40)
++        func put(_ value: UInt32, at offset: Int) {
++            withUnsafeBytes(of: value.littleEndian) {
++                metadata.replaceSubrange(offset..<(offset + 4), with: $0)
++            }
++        }
++        put(0xFAB1_1BAF, at: 0)
++        put(29, at: 4)
++        put(UInt32(stringStart), at: 0x18)
++        put(1, at: 0x1C)
++        put(UInt32(typeStart), at: 0xA0)
++        put(UInt32(tableLength), at: 0xA4)
++        put(UInt32(imageStart), at: 0xA8)
++        put(80, at: 0xAC)
++
++        // The two modules own consecutive ranges of 9 and 13 types.
++        put(9, at: imageStart + 12)
++        put(9, at: imageStart + 40 + 8)
++        put(13, at: imageStart + 40 + 12)
++        let host = HostIPAProfile(
++            sourceFileName: "Fixture.ipa", sourceFileSize: 0, appRoot: "Payload/Fixture.app/",
++            displayName: "Fixture", bundleID: "org.example.fixture", version: "1.0", build: "1",
++            executableName: "Fixture", minimumOSVersion: "16.0", entryCount: 0, binaries: []
++        )
++        // An empty executable makes this assertion independent of native code analysis.
++        XCTAssertThrowsError(try IL2CPPAutoResolver().resolve(
++            globalMetadataData: metadata, unityFrameworkData: Data(), hostProfile: host
++        )) { error in
++            guard case PatchError.autoResolutionFailed(let detail) = error else {
++                return XCTFail("Unexpected error: \(error)")
++            }
++            XCTAssertTrue(detail.contains("22 个类型"), detail)
++            XCTAssertTrue(detail.contains("每条 96 字节"), detail)
++        }
++    }
++
+@@ -413,0 +459,18 @@ final class IL2CPPAndOptionsTests: XCTestCase {
++        // Keep the same synthetic runtime and encode only its v29 type records in the 92-byte layout.
++        let extendedFixture = try SyntheticIL2CPPFixture.build(
++            useChainedFixups: true,
++            networkConfigStringFields: 12,
++            networkConfigDevOffsetOverride: nil,
++            networkConfigSizeOverride: nil,
++            emitAmbiguousDoubleIntersect: false,
++            emitDuplicateNetworkerSlotInDataConst: false,
++            typeRecordWidth: 92
++        )
++        let extendedReport = try resolver.resolve(
++            globalMetadataData: extendedFixture.globalMetadata,
++            unityFrameworkData: extendedFixture.unityFramework,
++            hostProfile: host
++        )
++        XCTAssertTrue(extendedReport.isConfirmedCompatible)
++        XCTAssertEqual(extendedReport.profile?.il2cppOffsets, extendedFixture.expectedOffsets)
++
+@@ -519,0 +583,18 @@ final class IL2CPPAndOptionsTests: XCTestCase {
++
++        // A valid instance size alone must not accept a moved SDKMeta field.
++        let shiftedMetaFixture = try SyntheticIL2CPPFixture.build(
++            useChainedFixups: true,
++            networkConfigStringFields: 12,
++            networkConfigDevOffsetOverride: nil,
++            networkConfigSizeOverride: nil,
++            emitAmbiguousDoubleIntersect: false,
++            emitDuplicateNetworkerSlotInDataConst: false,
++            sdkInterfaceMetaOffset: 0xb0
++        )
++        let shiftedMetaReport = try resolver.resolve(
++            globalMetadataData: shiftedMetaFixture.globalMetadata,
++            unityFrameworkData: shiftedMetaFixture.unityFramework,
++            hostProfile: host
++        )
++        XCTAssertFalse(shiftedMetaReport.isConfirmedCompatible)
++        XCTAssertTrue(shiftedMetaReport.unverifiedReasons.contains { $0.contains("U8SDKInterface.m_sdkMeta") })
+@@ -607 +688,3 @@ private struct SyntheticIL2CPPFixture {
+-        sdkInterfaceSizeOverride: UInt32? = nil
++        sdkInterfaceSizeOverride: UInt32? = nil,
++        sdkInterfaceMetaOffset: Int32 = 0xc0,
++        typeRecordWidth: Int = 88
+@@ -654,0 +738,3 @@ private struct SyntheticIL2CPPFixture {
++        let sdkInterfaceFieldStart = Int32(fields.count)
++        fields.append((addStr("m_sdkMeta"), 6, 0x0400_0100))
++
+@@ -722 +808 @@ private struct SyntheticIL2CPPFixture {
+-            .init(ns: "U8.SDK", name: "U8SDKInterface", byvalTypeIdx: 4, parentIdx: -1, fieldStart: 0, fieldCount: 0, methodStart: 4, methodCount: 4),
++            .init(ns: "U8.SDK", name: "U8SDKInterface", byvalTypeIdx: 4, parentIdx: -1, fieldStart: sdkInterfaceFieldStart, fieldCount: 1, methodStart: 4, methodCount: 4),
+@@ -797 +883 @@ private struct SyntheticIL2CPPFixture {
+-            var rec = Data(count: 88)
++            var rec = Data(count: typeRecordWidth)
+@@ -805,2 +891,3 @@ private struct SyntheticIL2CPPFixture {
+-            putU16(&rec, at: 0x40, td.methodCount)
+-            putU16(&rec, at: 0x44, td.fieldCount)
++            let countFieldsOffset = typeRecordWidth - 88
++            putU16(&rec, at: 0x40 + countFieldsOffset, td.methodCount)
++            putU16(&rec, at: 0x44 + countFieldsOffset, td.fieldCount)
+@@ -810 +897 @@ private struct SyntheticIL2CPPFixture {
+-        putI32(&meta, at: 0xA4, Int32(typeDefsIn.count * 88))
++        putI32(&meta, at: 0xA4, Int32(typeDefsIn.count * typeRecordWidth))
+@@ -1006,0 +1094,2 @@ private struct SyntheticIL2CPPFixture {
++        let sdkInterfaceOffsetsRVA: UInt64 = 0x8A70
++        putI32(&macho, at: Int(sdkInterfaceOffsetsRVA), sdkInterfaceMetaOffset)
+@@ -1012,0 +1102 @@ private struct SyntheticIL2CPPFixture {
++        putU64(&macho, at: Int(fieldOffsetsPtrArrayRVA) + 4 * 8, encodePtr(sdkInterfaceOffsetsRVA))
